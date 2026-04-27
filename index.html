@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Mouse Escape</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{
+  width:100%;height:100%;
+  background:#0a0a2e;
+  color:#fff;
+  font-family:'Press Start 2P',monospace;
+  display:flex;flex-direction:column;
+  align-items:center;justify-content:flex-start;
+  overflow-x:hidden;overflow-y:auto;
+  touch-action:none;
+  user-select:none;-webkit-user-select:none;
+}
+#game-wrapper{
+  display:flex;flex-direction:column;
+  align-items:center;width:100%;
+  padding:6px 0 10px;
+}
+#canvas-container{
+  position:relative;width:100%;
+  display:flex;justify-content:center;
+}
+#gameCanvas{
+  display:block;background:#0a0a2e;
+  image-rendering:pixelated;image-rendering:crisp-edges;
+}
+#dpad{
+  display:flex;flex-direction:column;
+  align-items:center;gap:3px;
+  margin-top:10px;flex-shrink:0;
+}
+.dpad-row{display:flex;gap:3px;align-items:center}
+.dpad-btn{
+  width:70px;height:70px;
+  background:rgba(26,26,255,0.22);
+  border:2px solid rgba(26,26,255,0.65);
+  border-radius:10px;color:#fff;font-size:24px;
+  display:flex;align-items:center;justify-content:center;
+  cursor:pointer;-webkit-tap-highlight-color:transparent;
+  transition:background 0.08s;touch-action:manipulation;
+}
+.dpad-btn:active,.dpad-btn.pressed{background:rgba(26,26,255,0.55)}
+.dpad-spacer{width:70px;height:70px}
+</style>
+</head>
+<body>
+<div id="game-wrapper">
+  <div id="canvas-container">
+    <canvas id="gameCanvas"></canvas>
+  </div>
+  <div id="dpad">
+    <div class="dpad-row">
+      <div class="dpad-spacer"></div>
+      <button class="dpad-btn" id="btn-up" aria-label="Up">&#9650;</button>
+      <div class="dpad-spacer"></div>
+    </div>
+    <div class="dpad-row">
+      <button class="dpad-btn" id="btn-left" aria-label="Left">&#9664;</button>
+      <div class="dpad-spacer"></div>
+      <button class="dpad-btn" id="btn-right" aria-label="Right">&#9654;</button>
+    </div>
+    <div class="dpad-row">
+      <div class="dpad-spacer"></div>
+      <button class="dpad-btn" id="btn-down" aria-label="Down">&#9660;</button>
+      <div class="dpad-spacer"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+'use strict';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MAZE  0=path(cheese)  1=wall  3=power-pellet  4=cage-door  5=cage-interior
+// Mouse spawns at row 19, col 10 (guaranteed open tile bottom-center)
+// Cats spawn inside cage rows 8-11, cols 7-13
+// Cage door: row 7, col 10 (single tile gap at top of cage)
+// ─────────────────────────────────────────────────────────────────────────────
+const MAZE_TMPL = [
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], // 0
+  [1,3,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,3,1], // 1
+  [1,0,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1,0,1], // 2
+  [1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1], // 3
+  [1,0,1,0,1,1,0,1,1,0,1,0,1,1,0,1,1,0,1,0,1], // 4
+  [1,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,1], // 5
+  [1,0,1,0,1,0,1,1,0,0,1,0,0,1,1,0,1,0,1,0,1], // 6
+  [1,0,1,0,0,0,1,1,1,0,4,0,1,1,1,0,0,0,1,0,1], // 7  col10=cage-door(4)
+  [1,0,1,0,1,1,1,5,5,5,5,5,5,5,1,1,1,0,1,0,1], // 8
+  [0,0,0,0,1,1,1,5,5,5,5,5,5,5,1,1,1,0,0,0,0], // 9  tunnel row
+  [1,0,1,0,1,1,1,5,5,5,5,5,5,5,1,1,1,0,1,0,1], // 10
+  [1,0,1,0,0,0,1,5,5,5,5,5,5,5,1,0,0,0,1,0,1], // 11
+  [1,0,1,0,1,0,1,1,1,1,1,1,1,1,1,0,1,0,1,0,1], // 12
+  [1,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,1], // 13
+  [1,0,1,0,1,1,0,1,1,0,1,0,1,1,0,1,1,0,1,0,1], // 14
+  [1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1], // 15
+  [1,0,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1,0,1], // 16
+  [1,3,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,3,1], // 17
+  [1,0,1,1,1,0,1,0,1,1,1,1,1,0,1,0,1,1,1,0,1], // 18
+  [1,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,1], // 19
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], // 20
+];
+
+const COLS = 21, ROWS = 21;
+const TILE = 24;
+const HUD_H = 42;
+const CANVAS_W = COLS * TILE;
+const CANVAS_H = ROWS * TILE + HUD_H;
+
+// Cat colors
+const CAT_COLORS = [
+  '#FF8C00', // orange
+  '#9B59B6', // purple
+  '#5DADE2', // lightblue
+  '#F06292', // pink
+];
+
+// Cat spawn positions (inside cage interior)
+const CAT_SPAWNS = [
+  {c:9,  r:9},
+  {c:10, r:9},
+  {c:11, r:9},
+  {c:10, r:10},
+];
+
+// Mouse spawn
+const MOUSE_SPAWN_C = 10, MOUSE_SPAWN_R = 19;
+
+// Cage door tile
+const CAGE_DOOR_C = 10, CAGE_DOOR_R = 7;
+
+// ─── STATE ───────────────────────────────────────────────────────────────────
+const S = {START:0, PLAYING:1, GAMEOVER:2, WIN:3};
+let gs = S.START;
+let score = 0, lives = 3;
+let maze = [];
+let totalDots = 0, dotsEaten = 0;
+let tick = 0;
+let frightenTicks = 0;
+let cageTicks = 0;
+let cageOpen = false;
+
+// Mouse
+let M = {};
+// Cats
+let C = [];
+
+// ─── MAZE BUILD ──────────────────────────────────────────────────────────────
+function buildMaze() {
+  maze = [];
+  totalDots = 0;
+  dotsEaten = 0;
+  for (let r = 0; r < ROWS; r++) {
+    maze[r] = MAZE_TMPL[r].slice();
+    for (let c = 0; c < COLS; c++) {
+      const v = maze[r][c];
+      if (v === 0) { maze[r][c] = 2; totalDots++; }   // auto-place cheese
+      else if (v === 3) { totalDots++; }               // power pellet counts
+    }
+  }
+}
+
+function tc(col, row) {
+  // pixel center of tile
+  return { x: col*TILE + TILE/2, y: row*TILE + TILE/2 + HUD_H };
+}
+
+function resetMouse() {
+  const p = tc(MOUSE_SPAWN_C, MOUSE_SPAWN_R);
+  M = {
+    x: p.x, y: p.y,
+    col: MOUSE_SPAWN_C, row: MOUSE_SPAWN_R,
+    dir: {x:0,y:0},
+    want: {x:-1,y:0},
+    speed: 2.6,
+    alive: true,
+    deathT: 0,
+  };
+}
+
+function spawnCats() {
+  C = [];
+  for (let i = 0; i < 4; i++) {
+    const sp = CAT_SPAWNS[i];
+    const p = tc(sp.c, sp.r);
+    C.push({
+      x: p.x, y: p.y,
+      col: sp.c, row: sp.r,
+      dir: {x:0,y:1},
+      speed: 2.1,
+      color: CAT_COLORS[i],
+      frightened: false,
+      eaten: false,
+      wait: i * 50 + 80,
+      exited: false,
+      af: i*8,
+    });
+  }
+}
+
+function initGame() {
+  buildMaze();
+  cageOpen = false; cageTicks = 0;
+  frightenTicks = 0;
+  score = 0; lives = 3;
+  resetMouse();
+  spawnCats();
+  gs = S.PLAYING;
+}
+
+// ─── PATHFINDING (BFS) ───────────────────────────────────────────────────────
+function bfs(fromC, fromR, toC, toR, throughCage) {
+  if (fromC === toC && fromR === toR) return {x:0,y:0};
+  const vis = new Uint8Array(COLS*ROWS);
+  const par = new Int16Array(COLS*ROWS).fill(-1);
+  const q = [];
+  const start = fromR*COLS+fromC;
+  vis[start] = 1; q.push(start);
+  let qi = 0;
+  const DS = [{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}];
+
+  while (qi < q.length) {
+    const cur = q[qi++];
+    const cr = (cur/COLS)|0, cc = cur%COLS;
+    if (cr===toR && cc===toC) {
+      // trace back to find the first step from start
+      let n = cur;
+      while (par[n]!==start && par[n]!==-1) n=par[n];
+      // n is now the tile immediately after start
+      const fc=n%COLS, fr=(n/COLS)|0;
+      return {x:fc-fromC, y:fr-fromR};
+    }
+    for (const d of DS) {
+      let nc=cc+d.x, nr=cr+d.y;
+      if (nc<0) nc=COLS-1; if (nc>=COLS) nc=0;
+      if (nr<0||nr>=ROWS) continue;
+      const t=maze[nr][nc];
+      if (t===1) continue;
+      if (!throughCage && (t===4||t===5)) continue;
+      const idx=nr*COLS+nc;
+      if (vis[idx]) continue;
+      vis[idx]=1; par[idx]=cur; q.push(idx);
+    }
+  }
+  return {x:0,y:0};
+}
+
+function randDir(col, row, excl) {
+  const DS = [{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}];
+  const ok = DS.filter(d => {
+    if (d.x===-excl.x && d.y===-excl.y) return false;
+    let nc=col+d.x, nr=row+d.y;
+    if (nc<0) nc=COLS-1; if (nc>=COLS) nc=0;
+    if (nr<0||nr>=ROWS) return false;
+    const t=maze[nr][nc];
+    return t!==1 && t!==4 && t!==5;
+  });
+  if (!ok.length) {
+    const rev = DS.filter(d=>{
+      let nc=col+d.x,nr=row+d.y;
+      if(nc<0)nc=COLS-1;if(nc>=COLS)nc=0;
+      if(nr<0||nr>=ROWS)return false;
+      return maze[nr][nc]!==1;
+    });
+    return rev.length ? rev[(Math.random()*rev.length)|0] : {x:0,y:0};
+  }
+  return ok[(Math.random()*ok.length)|0];
+}
+
+// ─── WALKABLE CHECK ──────────────────────────────────────────────────────────
+function walkable(c, r, forCat) {
+  if (r<0||r>=ROWS) return false;
+  let cc=c; if(cc<0)cc=COLS-1; if(cc>=COLS)cc=0;
+  const t=maze[r][cc];
+  if (t===1) return false;
+  if (!forCat && (t===4||t===5)) return false;
+  return true;
+}
+
+// ─── MOUSE UPDATE ─────────────────────────────────────────────────────────────
+function updateMouse() {
+  if (!M.alive) {
+    M.deathT++;
+    return;
+  }
+  const ctr = tc(M.col, M.row);
+  const dx = Math.abs(M.x - ctr.x), dy = Math.abs(M.y - ctr.y);
+  const near = dx < M.speed+0.5 && dy < M.speed+0.5;
+
+  if (near) {
+    M.x = ctr.x; M.y = ctr.y;
+
+    // collect item at the tile we just landed on
+    collectAt(M.col, M.row);
+
+    // apply queued turn if possible
+    const wc = M.col+M.want.x, wr = M.row+M.want.y;
+    if ((M.want.x||M.want.y) && walkable(wc,wr,false)) {
+      M.dir = {x:M.want.x, y:M.want.y};
+    }
+
+    // advance to next tile if walkable
+    const nc=M.col+M.dir.x, nr=M.row+M.dir.y;
+    if ((M.dir.x||M.dir.y) && walkable(nc,nr,false)) {
+      M.col = (nc<0?COLS-1:nc>=COLS?0:nc);
+      M.row = nr;
+    } else {
+      M.dir = {x:0,y:0};
+    }
+  }
+
+  // move toward target tile
+  if (M.dir.x||M.dir.y) {
+    const tgt = tc(M.col, M.row);
+    const mx = M.dir.x*M.speed, my = M.dir.y*M.speed;
+    M.x += mx; M.y += my;
+    if (M.dir.x>0 && M.x>tgt.x) M.x=tgt.x;
+    if (M.dir.x<0 && M.x<tgt.x) M.x=tgt.x;
+    if (M.dir.y>0 && M.y>tgt.y) M.y=tgt.y;
+    if (M.dir.y<0 && M.y<tgt.y) M.y=tgt.y;
+  }
+
+  // tunnel wrap
+  if (M.x < -TILE/2) { M.x=CANVAS_W+TILE/2; }
+  if (M.x > CANVAS_W+TILE/2) { M.x=-TILE/2; }
+}
+
+function collectAt(col, row) {
+  let c=col; if(c<0)c=COLS-1; if(c>=COLS)c=0;
+  const t=maze[row][c];
+  if (t===2) {
+    maze[row][c]=0; score+=10; dotsEaten++;
+    if (dotsEaten>=totalDots) gs=S.WIN;
+  } else if (t===3) {
+    maze[row][c]=0; score+=50; dotsEaten++;
+    frightenTicks=300;
+    C.forEach(cat=>{ if(!cat.eaten){ cat.frightened=true; cat.dir={x:-cat.dir.x,y:-cat.dir.y}; }});
+    if (dotsEaten>=totalDots) gs=S.WIN;
+  }
+}
+
+// ─── CAT UPDATE ──────────────────────────────────────────────────────────────
+function updateCat(cat, idx) {
+  if (cat.wait>0) { cat.wait--; return; }
+
+  const ctr = tc(cat.col, cat.row);
+  const dx=Math.abs(cat.x-ctr.x), dy=Math.abs(cat.y-ctr.y);
+  const near = dx<cat.speed+0.5 && dy<cat.speed+0.5;
+
+  if (near) {
+    cat.x=ctr.x; cat.y=ctr.y;
+
+    // ── CAT IS EATEN ─ return to cage ──
+    if (cat.eaten) {
+      if (cat.col===10 && cat.row===9) {
+        cat.eaten=false; cat.frightened=false;
+      } else {
+        const d=bfs(cat.col,cat.row,10,9,true);
+        if (d.x||d.y) {
+          let nc=cat.col+d.x, nr=cat.row+d.y;
+          if(nc<0)nc=COLS-1; if(nc>=COLS)nc=0;
+          cat.dir=d; cat.col=nc; cat.row=nr;
+        }
+      }
+      moveCatPixel(cat, cat.speed*2.0);
+      cat.af++;
+      return;
+    }
+
+    // ── CAT STILL IN CAGE, NOT YET EXITED ──
+    if (!cat.exited) {
+      // Target: row 7, col 9 (open tile just left of cage door)
+      const exitC=9, exitR=7;
+      if (cat.col===exitC && cat.row===exitR) {
+        cat.exited=true;
+        cat.dir={x:-1,y:0};
+      } else {
+        // BFS through cage tiles (4 and 5 are passable)
+        const d=bfs(cat.col,cat.row,exitC,exitR,true);
+        if (d.x||d.y) {
+          let nc=cat.col+d.x,nr=cat.row+d.y;
+          if(nc<0)nc=COLS-1; if(nc>=COLS)nc=0;
+          cat.dir=d; cat.col=nc; cat.row=nr;
+        }
+      }
+      moveCatPixel(cat, cat.speed*0.75);
+      cat.af++;
+      return;
+    }
+
+    // ── NORMAL / FRIGHTENED CHASE ──
+    if (cat.frightened) {
+      cat.dir=randDir(cat.col,cat.row,cat.dir);
+    } else {
+      if ((tick + idx*7)%4===0) {
+        const d=bfs(cat.col,cat.row,M.col,M.row,false);
+        cat.dir = (d.x||d.y) ? d : randDir(cat.col,cat.row,cat.dir);
+      }
+    }
+
+    let nc=cat.col+cat.dir.x, nr=cat.row+cat.dir.y;
+    if(nc<0)nc=COLS-1; if(nc>=COLS)nc=0;
+    if (!walkable(nc,nr,true)) {
+      cat.dir=randDir(cat.col,cat.row,{x:0,y:0});
+      nc=cat.col+cat.dir.x; nr=cat.row+cat.dir.y;
+      if(nc<0)nc=COLS-1; if(nc>=COLS)nc=0;
+    }
+    if (walkable(nc,nr,true)) { cat.col=nc; cat.row=nr; }
+  }
+
+  const spd = cat.frightened ? cat.speed*0.55 : cat.speed;
+  moveCatPixel(cat, spd);
+  cat.af++;
+}
+
+function moveCatPixel(cat, spd) {
+  const tgt=tc(cat.col,cat.row);
+  const ddx=tgt.x-cat.x, ddy=tgt.y-cat.y;
+  const dist=Math.sqrt(ddx*ddx+ddy*ddy);
+  if (dist>0) { const s=Math.min(spd,dist)/dist; cat.x+=ddx*s; cat.y+=ddy*s; }
+  if (cat.x<-TILE/2) cat.x=CANVAS_W+TILE/2;
+  if (cat.x>CANVAS_W+TILE/2) cat.x=-TILE/2;
+}
+
+// ─── COLLISION ───────────────────────────────────────────────────────────────
+function checkCollisions() {
+  if (!M.alive) return;
+  for (const cat of C) {
+    if (cat.eaten) continue;
+    const dx=M.x-cat.x, dy=M.y-cat.y;
+    if (Math.sqrt(dx*dx+dy*dy) < TILE*0.68) {
+      if (cat.frightened) {
+        cat.eaten=true; cat.frightened=false; score+=200;
+      } else {
+        loseLife(); return;
+      }
+    }
+  }
+}
+
+function loseLife() {
+  lives--;
+  M.alive=false; M.deathT=0;
+  if (lives<=0) {
+    setTimeout(()=>{ gs=S.GAMEOVER; }, 1400);
+  } else {
+    setTimeout(()=>{ resetMouse(); spawnCats(); cageOpen=false; cageTicks=0; }, 1400);
+  }
+}
+
+// ─── DRAW HELPERS ─────────────────────────────────────────────────────────────
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+function drawWall(c, r) {
+  const x=c*TILE, y=r*TILE+HUD_H;
+  ctx.save();
+  ctx.shadowColor='#3333ff';
+  ctx.shadowBlur=10;
+  ctx.fillStyle='#1a1aff';
+  ctx.fillRect(x+1,y+1,TILE-2,TILE-2);
+  ctx.shadowBlur=0;
+  // bevel highlight
+  ctx.fillStyle='rgba(120,120,255,0.35)';
+  ctx.fillRect(x+2,y+2,TILE-4,2);
+  ctx.fillRect(x+2,y+2,2,TILE-4);
+  // shadow edge
+  ctx.fillStyle='rgba(0,0,80,0.4)';
+  ctx.fillRect(x+2,y+TILE-4,TILE-4,2);
+  ctx.fillRect(x+TILE-4,y+2,2,TILE-4);
+  ctx.restore();
+}
+
+function drawCheeseDot(c, r) {
+  const cx=c*TILE+TILE/2, cy=r*TILE+TILE/2+HUD_H;
+  ctx.fillStyle='#FFD700';
+  ctx.fillRect(cx-3,cy-3,6,6);
+  ctx.fillStyle='#7a5c00';
+  ctx.fillRect(cx-2,cy-2,2,2);
+  ctx.fillRect(cx+1,cy+1,2,2);
+}
+
+function drawPowerPellet(c, r) {
+  const cx=c*TILE+TILE/2, cy=r*TILE+TILE/2+HUD_H;
+  const pulse=0.72+0.28*Math.sin(tick*0.09);
+  const rad=8*pulse;
+  ctx.save();
+  ctx.shadowColor='#FFD700';
+  ctx.shadowBlur=14*pulse;
+  ctx.fillStyle='#FFD700';
+  ctx.beginPath();
+  ctx.arc(cx,cy,rad,0,Math.PI*2);
+  ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.fillStyle='#7a5c00';
+  ctx.beginPath();ctx.arc(cx-2.5,cy-2.5,2,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.arc(cx+2.5,cy+2.5,2,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+}
+
+function drawMaze() {
+  for (let r=0;r<ROWS;r++) {
+    for (let c=0;c<COLS;c++) {
+      const t=maze[r][c];
+      if (t===1) drawWall(c,r);
+      else if (t===2) drawCheeseDot(c,r);
+      else if (t===3) drawPowerPellet(c,r);
+    }
+  }
+}
+
+function drawMouse(x, y, dir, t) {
+  ctx.save();
+  ctx.translate(x,y);
+  let ang=0;
+  if (dir.x===1)  ang=0;
+  if (dir.x===-1) ang=Math.PI;
+  if (dir.y===-1) ang=-Math.PI/2;
+  if (dir.y===1)  ang=Math.PI/2;
+  ctx.rotate(ang);
+
+  const s=TILE*0.43;
+  // tail
+  const tw=Math.sin(t*0.13)*3.5;
+  ctx.strokeStyle='#999';ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.moveTo(-s*0.55,0);
+  ctx.bezierCurveTo(-s*1.05,tw,-s*1.55,-tw,-s*1.9,tw);
+  ctx.stroke();
+
+  // body
+  ctx.fillStyle='#AAAAAA';
+  ctx.beginPath();
+  ctx.ellipse(0,0,s,s*0.76,0,0,Math.PI*2);
+  ctx.fill();
+
+  // ears
+  const ePos=[{x:-s*0.32,y:-s*0.72},{x:s*0.18,y:-s*0.72}];
+  for (const e of ePos) {
+    ctx.fillStyle='#888';
+    ctx.beginPath();ctx.arc(e.x,e.y,s*0.34,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#FFB6C1';
+    ctx.beginPath();ctx.arc(e.x,e.y,s*0.18,0,Math.PI*2);ctx.fill();
+  }
+
+  // eye
+  ctx.fillStyle='#111';
+  ctx.beginPath();ctx.arc(s*0.22,-s*0.22,s*0.13,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fff';
+  ctx.beginPath();ctx.arc(s*0.25,-s*0.26,s*0.055,0,Math.PI*2);ctx.fill();
+
+  // nose
+  ctx.fillStyle='#FF69B4';
+  ctx.beginPath();
+  ctx.moveTo(s*0.68,-s*0.09);ctx.lineTo(s*0.92,0);ctx.lineTo(s*0.68,s*0.09);
+  ctx.closePath();ctx.fill();
+
+  ctx.restore();
+}
+
+function drawCat(cat) {
+  ctx.save();
+  ctx.translate(cat.x,cat.y);
+  const s=TILE*0.44;
+  const af=((cat.af/15)|0)%2;
+
+  if (cat.eaten) {
+    // floating eyes
+    ctx.fillStyle='#00FFFF';
+    ctx.beginPath();ctx.arc(-s*0.3,0,s*0.22,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(s*0.3,0,s*0.22,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#003333';
+    ctx.beginPath();ctx.arc(-s*0.3,0,s*0.1,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(s*0.3,0,s*0.1,0,Math.PI*2);ctx.fill();
+  } else if (cat.frightened) {
+    const blink = frightenTicks<100 && ((tick/7)|0)%2===0;
+    ctx.fillStyle=blink?'#ffffff':'#0000cc';
+    ctx.beginPath();ctx.arc(0,0,s,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle=blink?'#0000cc':'#ffffff';
+    ctx.beginPath();ctx.arc(-s*0.32,-s*0.1,s*0.16,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(s*0.32,-s*0.1,s*0.16,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle=blink?'#0000cc':'#ffffff';ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(-s*0.38,s*0.22);
+    ctx.bezierCurveTo(-s*0.2,s*0.38,0,s*0.12,s*0.2,s*0.38);
+    ctx.bezierCurveTo(s*0.32,s*0.52,s*0.38,s*0.22,s*0.38,s*0.22);
+    ctx.stroke();
+  } else {
+    // body (semicircle + rectangle base)
+    ctx.fillStyle=cat.color;
+    ctx.beginPath();
+    ctx.arc(0,s*0.08,s*0.88,Math.PI,0,false);
+    ctx.lineTo(s*0.88,s*0.6);ctx.lineTo(-s*0.88,s*0.6);
+    ctx.closePath();ctx.fill();
+
+    // pointed ears
+    const ew=af===1?2:0;
+    const ears=[{bx:-s*0.62,by:-s*0.18,tx:-s*0.88,ty:-s*0.88-ew,rx:-s*0.28,ry:-s*0.58},
+                {bx:s*0.62,by:-s*0.18,tx:s*0.88,ty:-s*0.88-ew,rx:s*0.28,ry:-s*0.58}];
+    for (const e of ears) {
+      ctx.fillStyle=cat.color;
+      ctx.beginPath();ctx.moveTo(e.bx,e.by);ctx.lineTo(e.tx,e.ty);ctx.lineTo(e.rx,e.ry);ctx.closePath();ctx.fill();
+      // inner ear
+      ctx.fillStyle='#ffaaaa';
+      ctx.beginPath();
+      ctx.moveTo(e.bx*0.9,e.by*0.9);
+      ctx.lineTo(e.tx*0.8,(e.ty+ew*0.3)*0.88);
+      ctx.lineTo(e.rx*0.9,e.ry*0.9);
+      ctx.closePath();ctx.fill();
+    }
+
+    // white belly patch
+    ctx.fillStyle='rgba(255,255,255,0.55)';
+    ctx.beginPath();ctx.ellipse(0,s*0.22,s*0.43,s*0.33,0,0,Math.PI*2);ctx.fill();
+
+    // eyes — green with vertical slit
+    for (const ex of [-s*0.3,s*0.3]) {
+      ctx.fillStyle='#00cc44';
+      ctx.beginPath();ctx.ellipse(ex,-s*0.04,s*0.19,s*0.23,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#002200';
+      ctx.beginPath();ctx.ellipse(ex,-s*0.04,s*0.065,s*0.19,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#fff';
+      ctx.beginPath();ctx.arc(ex-s*0.05,-s*0.1,s*0.055,0,Math.PI*2);ctx.fill();
+    }
+
+    // nose + mouth
+    ctx.fillStyle='#ff6688';
+    ctx.beginPath();ctx.arc(0,s*0.15,s*0.08,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#442222';ctx.lineWidth=1.5;
+    for (const sign of [-1,1]) {
+      ctx.beginPath();
+      ctx.moveTo(sign*s*0.12,s*0.25);
+      ctx.quadraticCurveTo(sign*s*0.28,s*0.4,sign*s*0.38,s*0.3);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawHUD() {
+  ctx.fillStyle='#0a0a2e';
+  ctx.fillRect(0,0,CANVAS_W,HUD_H);
+  // divider line
+  ctx.fillStyle='#1a1aff';
+  ctx.fillRect(0,HUD_H-2,CANVAS_W,2);
+
+  // SCORE label + value
+  ctx.fillStyle='#aaaaff';
+  ctx.font='7px "Press Start 2P",monospace';
+  ctx.textAlign='left';
+  ctx.fillText('SCORE',6,13);
+  ctx.fillStyle='#FFD700';
+  ctx.font='11px "Press Start 2P",monospace';
+  ctx.fillText(String(score).padStart(6,'0'),6,30);
+
+  // center title
+  ctx.fillStyle='#FF69B4';
+  ctx.font='9px "Press Start 2P",monospace';
+  ctx.textAlign='center';
+  ctx.fillText('MOUSE ESCAPE',CANVAS_W/2,22);
+
+  // lives
+  ctx.fillStyle='#aaaaff';
+  ctx.font='7px "Press Start 2P",monospace';
+  ctx.textAlign='right';
+  ctx.fillText('LIVES',CANVAS_W-6,13);
+  for (let i=0;i<lives;i++) {
+    heart(CANVAS_W-12-i*18,28,6);
+  }
+}
+
+function heart(x,y,s) {
+  ctx.fillStyle='#ff3366';
+  ctx.beginPath();
+  ctx.moveTo(x,y+s*0.28);
+  ctx.bezierCurveTo(x,y-s*0.3,x-s,y-s*0.3,x-s,y+s*0.28);
+  ctx.bezierCurveTo(x-s,y+s,x,y+s*1.3,x,y+s*1.5);
+  ctx.bezierCurveTo(x,y+s*1.3,x+s,y+s,x+s,y+s*0.28);
+  ctx.bezierCurveTo(x+s,y-s*0.3,x,y-s*0.3,x,y+s*0.28);
+  ctx.closePath();ctx.fill();
+}
+
+function drawStartScreen() {
+  ctx.fillStyle='#0a0a2e';
+  ctx.fillRect(0,0,CANVAS_W,CANVAS_H);
+
+  // stars
+  ctx.fillStyle='rgba(255,255,255,0.6)';
+  for (let i=0;i<40;i++) {
+    const sx=((i*137+23)%CANVAS_W), sy=((i*91+17)%CANVAS_H);
+    ctx.fillRect(sx,sy,1+(i%2),1+(i%2));
+  }
+
+  ctx.save();
+  ctx.shadowColor='#FF69B4';ctx.shadowBlur=22;
+  ctx.fillStyle='#FF69B4';
+  ctx.font='20px "Press Start 2P",monospace';
+  ctx.textAlign='center';
+  ctx.fillText('MOUSE',CANVAS_W/2,CANVAS_H/2-78);
+  ctx.fillText('ESCAPE',CANVAS_W/2,CANVAS_H/2-48);
+  ctx.restore();
+
+  // demo mouse
+  drawMouse(CANVAS_W/2,CANVAS_H/2-10,{x:1,y:0},tick);
+
+  ctx.textAlign='center';
+  ctx.fillStyle='#aaaaff';
+  ctx.font='7px "Press Start 2P",monospace';
+  ctx.fillText('COLLECT ALL THE CHEESE',CANVAS_W/2,CANVAS_H/2+25);
+  ctx.fillText('AVOID THE CATS!',CANVAS_W/2,CANVAS_H/2+40);
+  ctx.fillStyle='#FFD700';
+  ctx.fillText('BIG CHEESE = SUPER MOUSE!',CANVAS_W/2,CANVAS_H/2+56);
+  ctx.fillStyle='#556699';
+  ctx.font='6px "Press Start 2P",monospace';
+  ctx.fillText('ARROW KEYS / WASD / D-PAD / SWIPE',CANVAS_W/2,CANVAS_H/2+74);
+
+  if (((tick/20)|0)%2===0) {
+    ctx.fillStyle='#ffffff';
+    ctx.font='10px "Press Start 2P",monospace';
+    ctx.fillText('PRESS ANY KEY',CANVAS_W/2,CANVAS_H/2+100);
+  }
+}
+
+function drawEndScreen(win) {
+  ctx.fillStyle='rgba(8,8,38,0.88)';
+  ctx.fillRect(0,0,CANVAS_W,CANVAS_H);
+
+  if (win) {
+    ctx.save();
+    ctx.shadowColor='#FFD700';ctx.shadowBlur=22;
+    ctx.fillStyle='#FFD700';
+    ctx.font='20px "Press Start 2P",monospace';
+    ctx.textAlign='center';
+    ctx.fillText('YOU WIN!',CANVAS_W/2,CANVAS_H/2-48);
+    ctx.restore();
+    ctx.fillStyle='#FF69B4';
+    ctx.font='8px "Press Start 2P",monospace';
+    ctx.textAlign='center';
+    ctx.fillText('ALL CHEESE EATEN!',CANVAS_W/2,CANVAS_H/2-18);
+  } else {
+    ctx.save();
+    ctx.shadowColor='#ff3333';ctx.shadowBlur=22;
+    ctx.fillStyle='#ff3333';
+    ctx.font='20px "Press Start 2P",monospace';
+    ctx.textAlign='center';
+    ctx.fillText('GAME OVER',CANVAS_W/2,CANVAS_H/2-48);
+    ctx.restore();
+  }
+
+  ctx.fillStyle='#FFD700';
+  ctx.font='10px "Press Start 2P",monospace';
+  ctx.textAlign='center';
+  ctx.fillText('SCORE '+String(score).padStart(6,'0'),CANVAS_W/2,CANVAS_H/2+6);
+
+  if (((tick/20)|0)%2===0) {
+    ctx.fillStyle='#ffffff';
+    ctx.font='9px "Press Start 2P",monospace';
+    ctx.fillText('PLAY AGAIN',CANVAS_W/2,CANVAS_H/2+40);
+  }
+}
+
+// ─── RENDER ──────────────────────────────────────────────────────────────────
+function render() {
+  ctx.fillStyle='#0a0a2e';
+  ctx.fillRect(0,0,CANVAS_W,CANVAS_H);
+
+  if (gs===S.START) { drawStartScreen(); return; }
+
+  drawMaze();
+  drawHUD();
+
+  C.forEach(cat=>drawCat(cat));
+
+  // draw mouse (with death spin)
+  if (M.alive) {
+    const dir = (M.dir.x||M.dir.y) ? M.dir : {x:-1,y:0};
+    drawMouse(M.x,M.y,dir,tick);
+  } else if (M.deathT < 90) {
+    ctx.save();
+    const fade=Math.max(0,1-M.deathT/90);
+    ctx.globalAlpha=fade;
+    ctx.translate(M.x,M.y);
+    ctx.rotate((M.deathT/70)*Math.PI*4);
+    ctx.translate(-M.x,-M.y);
+    drawMouse(M.x,M.y,{x:1,y:0},tick);
+    ctx.restore();
+  }
+
+  if (gs===S.GAMEOVER) drawEndScreen(false);
+  if (gs===S.WIN) drawEndScreen(true);
+}
+
+// ─── LOOP ─────────────────────────────────────────────────────────────────────
+function loop() {
+  tick++;
+
+  if (gs===S.PLAYING) {
+    // cage timer
+    if (!cageOpen) {
+      cageTicks++;
+      if (cageTicks>100) cageOpen=true;
+    }
+    // frighten timer
+    if (frightenTicks>0) {
+      frightenTicks--;
+      if (frightenTicks<=0) C.forEach(c=>{ if(!c.eaten) c.frightened=false; });
+    }
+    updateMouse();
+    C.forEach((cat,i)=>updateCat(cat,i));
+    checkCollisions();
+  }
+
+  render();
+  requestAnimationFrame(loop);
+}
+
+// ─── INPUT ────────────────────────────────────────────────────────────────────
+function action(dx,dy) {
+  if (gs===S.START||gs===S.GAMEOVER||gs===S.WIN) { initGame(); return; }
+  M.want={x:dx,y:dy};
+}
+
+document.addEventListener('keydown',e=>{
+  if (e.key===' '||e.key==='Enter') {
+    if (gs===S.START||gs===S.GAMEOVER||gs===S.WIN) { initGame(); }
+    return;
+  }
+  const map={
+    ArrowUp:{x:0,y:-1},ArrowDown:{x:0,y:1},ArrowLeft:{x:-1,y:0},ArrowRight:{x:1,y:0},
+    w:{x:0,y:-1},s:{x:0,y:1},a:{x:-1,y:0},d:{x:1,y:0},
+    W:{x:0,y:-1},S:{x:0,y:1},A:{x:-1,y:0},D:{x:1,y:0},
+  };
+  const d=map[e.key];
+  if (d) { e.preventDefault(); action(d.x,d.y); }
+});
+
+document.getElementById('btn-up').addEventListener('pointerdown',e=>{e.preventDefault();action(0,-1);});
+document.getElementById('btn-down').addEventListener('pointerdown',e=>{e.preventDefault();action(0,1);});
+document.getElementById('btn-left').addEventListener('pointerdown',e=>{e.preventDefault();action(-1,0);});
+document.getElementById('btn-right').addEventListener('pointerdown',e=>{e.preventDefault();action(1,0);});
+
+let tsX=0,tsY=0;
+document.addEventListener('touchstart',e=>{tsX=e.touches[0].clientX;tsY=e.touches[0].clientY;},{passive:true});
+document.addEventListener('touchend',e=>{
+  const dx=e.changedTouches[0].clientX-tsX, dy=e.changedTouches[0].clientY-tsY;
+  if (Math.max(Math.abs(dx),Math.abs(dy))<22) return;
+  if (Math.abs(dx)>Math.abs(dy)) action(dx>0?1:-1,0);
+  else action(0,dy>0?1:-1);
+},{passive:true});
+
+// ─── CANVAS RESIZE ────────────────────────────────────────────────────────────
+function resize() {
+  const maxW=Math.min(window.innerWidth-12,560);
+  const maxH=window.innerHeight-230;
+  const scale=Math.min(maxW/CANVAS_W, maxH/CANVAS_H, 1.6);
+  canvas.style.width=Math.floor(CANVAS_W*scale)+'px';
+  canvas.style.height=Math.floor(CANVAS_H*scale)+'px';
+  canvas.width=CANVAS_W;
+  canvas.height=CANVAS_H;
+}
+resize();
+window.addEventListener('resize',resize);
+
+// ─── BOOT ────────────────────────────────────────────────────────────────────
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
